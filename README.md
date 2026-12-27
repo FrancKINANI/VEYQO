@@ -64,14 +64,86 @@ You submit an objective. The Boss builds a task graph. The scheduler assigns
 tasks to employees by capability and policy. VEYQO runs the agents, records
 events, verifies results, and pauses gated actions for your decision.
 
+## Quick start
+
+```bash
+cargo build --release
+./target/release/veyqo init          # create a starter veyqo.toml
+./target/release/veyqo doctor        # check config, database, and adapters
+./target/release/veyqo run "Build a small TODO CLI in Rust"
+./target/release/veyqo report        # claims, evidence, unresolved items
+```
+
+Run state, events, and reports live in `.veyqo/veyqo.db` next to `veyqo.toml`.
+
+Common commands:
+
+| Command | What it does |
+| --- | --- |
+| `veyqo init` | Create a starter `veyqo.toml` |
+| `veyqo doctor` | Check config, storage, adapters, and model keys |
+| `veyqo config check` | Validate a config file |
+| `veyqo run [OBJECTIVE] [--file FILE]` | Plan and run an objective |
+| `veyqo status` | Show the latest run at a glance |
+| `veyqo task create/list/inspect` | Manage tasks by hand |
+| `veyqo team list/add` | List or add employees in `veyqo.toml` |
+| `veyqo runs list/inspect/resume` | List, inspect, or continue runs |
+| `veyqo logs [RUN_ID]` | Show stored events for a run |
+| `veyqo report [RUN_ID]` | Print the execution report |
+| `veyqo approve <TASK_ID>` / `reject <TASK_ID>` | Decide tasks that wait for approval |
+| `veyqo stop <RUN_ID>` | Cancel a run and its unfinished tasks |
+
+## Connect an agent
+
+Set an employee's `agent` field to a built-in preset:
+
+| Preset | Command it runs |
+| --- | --- |
+| `fake` | Built-in fake agent for tests and offline runs |
+| `opencode` | `opencode run "{prompt}"` |
+| `codex` | `codex exec "{prompt}"` |
+| `claude` | `claude -p "{prompt}"` |
+| `gemini` | `gemini -p "{prompt}"` |
+| `freebuff` | `freebuff --print --prompt "{prompt}"` (needs a Freebuff version with print mode) |
+
+Any other agent CLI can be added as an adapter. Use `{prompt}` and
+`{workspace}` as placeholders. If no argument contains `{prompt}`, the prompt
+is sent on stdin.
+
+```toml
+[adapters.my-agent]
+command = "my-agent"
+args = ["run", "{prompt}"]
+```
+
+To let the Boss plan with a model, set a model provider. Providers are
+`openai`, `openrouter`, `ollama`, and any OpenAI-compatible endpoint
+(`openai-compatible` with `base_url`). API keys come from environment
+variables such as `VEYQO_OPENAI_API_KEY`.
+
+```toml
+[boss]
+provider = "openai"
+model = "gpt-4o-mini"
+```
+
+Harness-run checks go in `[verification]`. Each command runs in the workspace
+after a task succeeds; a non-zero exit fails the task.
+
+```toml
+[verification]
+commands = ["cargo test"]
+```
+
 ## Technology
 
-Rust · Tokio · Axum · SQLite · TOML · Clap
+Rust · Tokio · SQLite · TOML · Clap · reqwest
 
 ## Status
 
-Early development. Features are added milestone by milestone and listed only
-after they are built, tested, and documented.
+Early development. The CLI harness runs end to end: planning, scheduling,
+agent adapters, approvals, retries, verification commands, events, and
+reports. The optional web dashboard is not built yet.
 
 ## AI Usage
 

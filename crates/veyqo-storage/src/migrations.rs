@@ -7,7 +7,10 @@ use veyqo_core::HarnessError;
 use crate::database::{format_time, storage_error};
 
 /// Ordered migrations. Never change an entry that has shipped; add a new one.
-const MIGRATIONS: &[(i64, &str)] = &[(1, include_str!("../migrations/0001_initial.sql"))];
+const MIGRATIONS: &[(i64, &str)] = &[
+    (1, include_str!("../migrations/0001_initial.sql")),
+    (2, include_str!("../migrations/0002_approvals_sessions.sql")),
+];
 
 /// Apply all migrations that are not yet recorded in `schema_migrations`.
 pub(crate) async fn migrate(pool: &SqlitePool) -> Result<(), HarnessError> {

@@ -9,7 +9,8 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use sqlx::SqlitePool;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use veyqo_core::{
-    EmployeeId, Event, EventId, HarnessError, Run, RunId, RunStatus, Task, TaskId, TaskStatus,
+    AgentSession, EmployeeId, Event, EventId, HarnessError, Run, RunId, RunStatus, SessionId, Task,
+    TaskId, TaskStatus,
 };
 
 use crate::migrations;
@@ -164,11 +165,11 @@ impl Database {
             "INSERT INTO tasks (
                 id, run_id, parent_task_id, title, description, acceptance_criteria,
                 required_capabilities, assigned_employee_id, priority, workspace, status,
-                created_at, started_at, finished_at, timeout_seconds, retry_count,
-                max_retries, agent_reported_result, harness_observed_result,
-                verification_evidence, error
+                created_at, started_at, finished_at, timeout_seconds, requires_approval,
+                approved, retry_count, max_retries, agent_reported_result,
+                harness_observed_result, verification_evidence, error
              )
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT(id) DO UPDATE SET
                 run_id = excluded.run_id,
                 parent_task_id = excluded.parent_task_id,
@@ -183,6 +184,8 @@ impl Database {
                 started_at = excluded.started_at,
                 finished_at = excluded.finished_at,
                 timeout_seconds = excluded.timeout_seconds,
+                requires_approval = excluded.requires_approval,
+                approved = excluded.approved,
                 retry_count = excluded.retry_count,
                 max_retries = excluded.max_retries,
                 agent_reported_result = excluded.agent_reported_result,
@@ -205,6 +208,8 @@ impl Database {
         .bind(task.started_at.map(format_time))
         .bind(task.finished_at.map(format_time))
         .bind(task.timeout_seconds.map(|value| value as i64))
+        .bind(task.requires_approval)
+        .bind(task.approved)
         .bind(task.retry_count)
         .bind(task.max_retries)
         .bind(&task.agent_reported_result)
@@ -268,9 +273,9 @@ impl Database {
         let rows: Vec<TaskRow> = sqlx::query_as(
             "SELECT id, run_id, parent_task_id, title, description, acceptance_criteria,
                 required_capabilities, assigned_employee_id, priority, workspace, status,
-                created_at, started_at, finished_at, timeout_seconds, retry_count,
-                max_retries, agent_reported_result, harness_observed_result,
-                verification_evidence, error
+                created_at, started_at, finished_at, timeout_seconds, requires_approval,
+                approved, retry_count, max_retries, agent_reported_result,
+                harness_observed_result, verification_evidence, error
              FROM tasks WHERE run_id = ? ORDER BY created_at ASC, rowid ASC",
         )
         .bind(run_id.to_string())
@@ -302,6 +307,50 @@ impl Database {
                 row.into_task(task_dependencies)
             })
             .collect()
+    }
+
+    /// Insert an agent session or update the existing row with the same ID.
+    pub async fn save_session(&self, session: &AgentSession) -> Result<(), HarnessError> {
+        sqlx::query(
+            "INSERT INTO agent_sessions (
+                id, task_id, employee_id, adapter, external_id, process_id,
+                started_at, finished_at, exit_code
+             )
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(id) DO UPDATE SET
+                external_id = excluded.external_id,
+                process_id = excluded.process_id,
+                finished_at = excluded.finished_at,
+                exit_code = excluded.exit_code",
+        )
+        .bind(session.id.to_string())
+        .bind(session.task_id.to_string())
+        .bind(session.employee_id.to_string())
+        .bind(&session.adapter)
+        .bind(&session.external_id)
+        .bind(session.process_id.map(i64::from))
+        .bind(format_time(session.started_at))
+        .bind(session.finished_at.map(format_time))
+        .bind(session.exit_code.map(i64::from))
+        .execute(&self.pool)
+        .await
+        .map_err(storage_error)?;
+        Ok(())
+    }
+
+    /// List agent sessions for a task, oldest first.
+    pub async fn list_sessions(&self, task_id: TaskId) -> Result<Vec<AgentSession>, HarnessError> {
+        let rows: Vec<SessionRow> = sqlx::query_as(
+            "SELECT id, task_id, employee_id, adapter, external_id, process_id,
+                started_at, finished_at, exit_code
+             FROM agent_sessions WHERE task_id = ? ORDER BY started_at ASC, rowid ASC",
+        )
+        .bind(task_id.to_string())
+        .fetch_all(&self.pool)
+        .await
+        .map_err(storage_error)?;
+
+        rows.into_iter().map(SessionRow::into_session).collect()
     }
 
     /// Append one event to the event log.
@@ -339,8 +388,9 @@ impl Database {
 
 const TASK_SELECT_BY_ID: &str = "SELECT id, run_id, parent_task_id, title, description,
         acceptance_criteria, required_capabilities, assigned_employee_id, priority, workspace,
-        status, created_at, started_at, finished_at, timeout_seconds, retry_count, max_retries,
-        agent_reported_result, harness_observed_result, verification_evidence, error
+        status, created_at, started_at, finished_at, timeout_seconds, requires_approval,
+        approved, retry_count, max_retries, agent_reported_result, harness_observed_result,
+        verification_evidence, error
      FROM tasks WHERE id = ?";
 
 fn parse_dependencies(
@@ -397,6 +447,8 @@ struct TaskRow {
     started_at: Option<String>,
     finished_at: Option<String>,
     timeout_seconds: Option<i64>,
+    requires_approval: bool,
+    approved: bool,
     retry_count: u32,
     max_retries: u32,
     agent_reported_result: Option<String>,
@@ -441,6 +493,8 @@ impl TaskRow {
                     })
                 })
                 .transpose()?,
+            requires_approval: self.requires_approval,
+            approved: self.approved,
             retry_count: self.retry_count,
             max_retries: self.max_retries,
             agent_reported_result: self.agent_reported_result,
@@ -459,6 +513,49 @@ struct EventRow {
     kind: String,
     data: Option<String>,
     created_at: String,
+}
+
+#[derive(sqlx::FromRow)]
+struct SessionRow {
+    id: String,
+    task_id: String,
+    employee_id: String,
+    adapter: String,
+    external_id: Option<String>,
+    process_id: Option<i64>,
+    started_at: String,
+    finished_at: Option<String>,
+    exit_code: Option<i64>,
+}
+
+impl SessionRow {
+    fn into_session(self) -> Result<AgentSession, HarnessError> {
+        Ok(AgentSession {
+            id: parse_id::<SessionId>(&self.id, "session id")?,
+            task_id: parse_id(&self.task_id, "task id")?,
+            employee_id: parse_id(&self.employee_id, "employee id")?,
+            adapter: self.adapter,
+            external_id: self.external_id,
+            process_id: self
+                .process_id
+                .map(|value| {
+                    u32::try_from(value).map_err(|_| {
+                        HarnessError::Storage(format!("invalid process_id in database: {value}"))
+                    })
+                })
+                .transpose()?,
+            started_at: parse_time(&self.started_at)?,
+            finished_at: self.finished_at.as_deref().map(parse_time).transpose()?,
+            exit_code: self
+                .exit_code
+                .map(|value| {
+                    i32::try_from(value).map_err(|_| {
+                        HarnessError::Storage(format!("invalid exit_code in database: {value}"))
+                    })
+                })
+                .transpose()?,
+        })
+    }
 }
 
 impl EventRow {
@@ -492,6 +589,8 @@ mod tests {
         task.priority = 5;
         task.workspace = Some("worktrees/auth".to_owned());
         task.timeout_seconds = Some(1800);
+        task.requires_approval = true;
+        task.approved = false;
         task.max_retries = 2;
         task.dependencies = vec![TaskId::new(), TaskId::new()];
         task.verification_evidence = vec!["cargo test: exit 0".to_owned()];
@@ -626,6 +725,29 @@ mod tests {
 
         let events = db.list_events(run.id).await.expect("list events");
         assert_eq!(events, vec![first, second, third]);
+    }
+
+    #[tokio::test]
+    async fn agent_sessions_round_trip() {
+        let db = Database::open_in_memory().await.expect("open database");
+        let run = Run::new("Objective");
+        db.save_run(&run).await.expect("save run");
+        let task = Task::new(run.id, "Task", "Description");
+        db.save_task(&task).await.expect("save task");
+
+        let mut session = AgentSession::new(task.id, EmployeeId::new(), "fake");
+        session.process_id = Some(4242);
+        session.external_id = Some("thread-1".to_owned());
+        db.save_session(&session).await.expect("save session");
+
+        let loaded = db.list_sessions(task.id).await.expect("list sessions");
+        assert_eq!(loaded, vec![session.clone()]);
+
+        session.finish(Some(0));
+        db.save_session(&session).await.expect("update session");
+        let loaded = db.list_sessions(task.id).await.expect("list sessions");
+        assert_eq!(loaded, vec![session]);
+        assert_eq!(loaded[0].exit_code, Some(0));
     }
 
     #[tokio::test]

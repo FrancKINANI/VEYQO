@@ -42,6 +42,10 @@ pub struct Task {
     pub finished_at: Option<DateTime<Utc>>,
     /// Timeout for one attempt, in seconds.
     pub timeout_seconds: Option<u64>,
+    /// True if the owner must approve this task before it runs.
+    pub requires_approval: bool,
+    /// True if the owner approved this task.
+    pub approved: bool,
     /// Number of failed attempts so far.
     pub retry_count: u32,
     /// Maximum number of retries allowed.
@@ -76,6 +80,8 @@ impl Task {
             started_at: None,
             finished_at: None,
             timeout_seconds: None,
+            requires_approval: false,
+            approved: false,
             retry_count: 0,
             max_retries: 0,
             agent_reported_result: None,

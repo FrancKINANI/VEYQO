@@ -51,6 +51,10 @@ pub enum HarnessError {
     #[error("adapter error: {0}")]
     Adapter(String),
 
+    /// A model provider request failed.
+    #[error("model error: {0}")]
+    Model(String),
+
     /// The operating system call failed.
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),

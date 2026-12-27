@@ -3,7 +3,7 @@
 //! Secrets are never stored in configuration files. Use environment variables
 //! or an OS credential store for API keys and tokens.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -39,6 +39,10 @@ pub struct Config {
     pub resources: ResourceConfig,
     /// Optional web server settings.
     pub server: ServerConfig,
+    /// Extra agent adapters, keyed by adapter name.
+    pub adapters: BTreeMap<String, AdapterConfig>,
+    /// Commands the harness runs to verify task results.
+    pub verification: VerificationConfig,
 }
 
 impl Config {
@@ -65,6 +69,13 @@ impl Config {
         self.security.validate()?;
         self.resources.validate()?;
         self.server.validate()?;
+        self.verification.validate()?;
+
+        for (name, adapter) in &self.adapters {
+            require_text("adapter name", name).map_err(HarnessError::Config)?;
+            require_text(&format!("adapters.{name}.command"), &adapter.command)
+                .map_err(HarnessError::Config)?;
+        }
 
         if self.workforce.max_concurrent_agents > self.workforce.max_employees {
             return Err(HarnessError::Config(
@@ -143,6 +154,8 @@ pub struct BossConfig {
     pub provider: Option<String>,
     /// Model name, if the Boss uses a hosted model.
     pub model: Option<String>,
+    /// Base URL for an OpenAI-compatible model API.
+    pub base_url: Option<String>,
 }
 
 impl Default for BossConfig {
@@ -152,6 +165,7 @@ impl Default for BossConfig {
             agent: "fake".into(),
             provider: None,
             model: None,
+            base_url: None,
         }
     }
 }
@@ -160,6 +174,20 @@ impl BossConfig {
     fn validate(&self) -> Result<(), HarnessError> {
         require_text("boss.name", &self.name).map_err(HarnessError::Config)?;
         require_text("boss.agent", &self.agent).map_err(HarnessError::Config)?;
+        if let Some(provider) = &self.provider {
+            require_text("boss.provider", provider).map_err(HarnessError::Config)?;
+            match &self.model {
+                Some(model) => require_text("boss.model", model).map_err(HarnessError::Config)?,
+                None => {
+                    return Err(HarnessError::Config(
+                        "boss.model is required when boss.provider is set".into(),
+                    ));
+                }
+            }
+        }
+        if let Some(base_url) = &self.base_url {
+            require_text("boss.base_url", base_url).map_err(HarnessError::Config)?;
+        }
         Ok(())
     }
 }
@@ -220,6 +248,9 @@ pub struct EmployeeConfig {
     pub role: String,
     /// Agent adapter type.
     pub agent: String,
+    /// Capabilities this employee can use. Default: the role name.
+    #[serde(default)]
+    pub capabilities: Vec<String>,
     /// Whether this employee is active. Default: true.
     #[serde(default = "default_enabled")]
     pub enabled: bool,
@@ -234,6 +265,9 @@ impl EmployeeConfig {
         require_text("id", &self.id)?;
         require_text("role", &self.role)?;
         require_text("agent", &self.agent)?;
+        for capability in &self.capabilities {
+            require_text("capability", capability)?;
+        }
         Ok(())
     }
 }
@@ -378,6 +412,38 @@ impl ServerConfig {
             return Err(HarnessError::Config(
                 "server.port must be between 1 and 65535".into(),
             ));
+        }
+        Ok(())
+    }
+}
+
+/// One agent adapter that runs an external command.
+///
+/// Use `{prompt}` in `args` to pass the task prompt as an argument. If no
+/// argument contains `{prompt}`, the harness sends the prompt on stdin.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AdapterConfig {
+    /// Program to run. It is looked up on `PATH`.
+    pub command: String,
+    /// Arguments for one run. `{prompt}` and `{workspace}` are replaced.
+    #[serde(default)]
+    pub args: Vec<String>,
+}
+
+/// Harness-run verification commands.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct VerificationConfig {
+    /// Shell commands the harness runs in the workspace after each task.
+    pub commands: Vec<String>,
+}
+
+impl VerificationConfig {
+    fn validate(&self) -> Result<(), HarnessError> {
+        for (index, command) in self.commands.iter().enumerate() {
+            require_text(&format!("verification.commands[{index}]"), command)
+                .map_err(HarnessError::Config)?;
         }
         Ok(())
     }
@@ -554,6 +620,51 @@ agent = "fake"
         let config = Config::load(&path).expect("config/default.toml is valid");
         assert_eq!(config.workforce.max_concurrent_agents, 1);
         assert_eq!(config.employees.len(), 3);
+    }
+
+    #[test]
+    fn adapters_and_verification_parse() {
+        let text = r#"
+[boss]
+provider = "openai"
+model = "gpt-4o-mini"
+base_url = "http://localhost:11434/v1"
+
+[[employees]]
+id = "dev"
+role = "developer"
+agent = "my-agent"
+capabilities = ["rust", "testing"]
+
+[adapters.my-agent]
+command = "my-agent"
+args = ["run", "{prompt}"]
+
+[verification]
+commands = ["cargo test"]
+"#;
+        let config = Config::from_toml_str(text).expect("valid config");
+        assert_eq!(config.employees[0].capabilities, vec!["rust", "testing"]);
+        let adapter = &config.adapters["my-agent"];
+        assert_eq!(adapter.command, "my-agent");
+        assert_eq!(adapter.args, vec!["run", "{prompt}"]);
+        assert_eq!(config.verification.commands, vec!["cargo test"]);
+    }
+
+    #[test]
+    fn provider_requires_a_model() {
+        let err = Config::from_toml_str("[boss]\nprovider = \"openai\"\n").expect_err("rejected");
+        assert!(matches!(err, HarnessError::Config(_)));
+    }
+
+    #[test]
+    fn bad_adapters_and_verification_are_rejected() {
+        assert!(Config::from_toml_str("[adapters.x]\ncommand = \"\"\n").is_err());
+        assert!(Config::from_toml_str("[verification]\ncommands = [\"  \"]\n").is_err());
+        assert!(
+            Config::from_toml_str("[[employees]]\nid = \"a\"\nrole = \"dev\"\nagent = \"fake\"\ncapabilities = [\"\"]\n")
+                .is_err()
+        );
     }
 
     #[test]
