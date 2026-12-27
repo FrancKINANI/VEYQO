@@ -533,7 +533,7 @@ async fn cmd_doctor(config_arg: &Path) -> anyhow::Result<bool> {
 
 async fn latest_run(db: &Database) -> anyhow::Result<Option<Run>> {
     let mut runs = db.list_runs().await?;
-    runs.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+    runs.sort_by_key(|a| std::cmp::Reverse(a.created_at));
     Ok(runs.into_iter().next())
 }
 
@@ -944,7 +944,7 @@ async fn cmd_runs_list(project: &Project) -> anyhow::Result<()> {
         println!("No runs yet. Start one with: veyqo run \"your objective\"");
         return Ok(());
     }
-    runs.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+    runs.sort_by_key(|a| std::cmp::Reverse(a.created_at));
     println!(
         "{:<38} {:<20} {:<20} OBJECTIVE",
         "RUN", "STATUS", "CREATED (UTC)"

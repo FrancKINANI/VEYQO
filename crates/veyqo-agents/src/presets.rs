@@ -98,15 +98,7 @@ pub fn program_on_path(program: &str) -> bool {
         return false;
     };
     std::env::split_paths(&paths).any(|dir| {
-        if dir.join(program).is_file() {
-            return true;
-        }
-        #[cfg(windows)]
-        {
-            if dir.join(format!("{program}.exe")).is_file() {
-                return true;
-            }
-        }
-        false
+        dir.join(program).is_file()
+            || (cfg!(windows) && dir.join(format!("{program}.exe")).is_file())
     })
 }
