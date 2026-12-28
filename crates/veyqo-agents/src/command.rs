@@ -33,11 +33,6 @@ impl CommandAgent {
             args,
         }
     }
-
-    /// Program that this adapter runs.
-    pub fn program(&self) -> &str {
-        &self.program
-    }
 }
 
 fn render_args(args: &[String], prompt: &str, workspace: &str) -> (Vec<String>, bool) {

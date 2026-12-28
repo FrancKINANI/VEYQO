@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use veyqo_core::HarnessError;
 
 /// Default plan text returned by the fake model provider.
-pub const FAKE_PLAN_JSON: &str = r#"{
+const FAKE_PLAN_JSON: &str = r#"{
   "summary": "Fake model plan",
   "tasks": [
     {
@@ -305,9 +305,9 @@ pub fn provider_env(provider: &str) -> ProviderEnv {
 ///
 /// Supported providers: `fake`, `openai`, `openrouter`, `ollama`, and
 /// `openai-compatible` (any OpenAI-compatible endpoint with a base URL).
+/// The model name is sent with each [`ModelProvider::generate`] request.
 pub fn provider_for(
     provider: &str,
-    _model: &str,
     base_url: Option<&str>,
 ) -> Result<Box<dyn ModelProvider>, HarnessError> {
     let name = provider.trim().to_ascii_lowercase();
@@ -458,7 +458,7 @@ mod tests {
 
     #[test]
     fn unknown_provider_is_rejected() {
-        assert!(provider_for("nope", "m", None).is_err());
-        assert!(provider_for("openai-compatible", "m", None).is_err());
+        assert!(provider_for("nope", None).is_err());
+        assert!(provider_for("openai-compatible", None).is_err());
     }
 }

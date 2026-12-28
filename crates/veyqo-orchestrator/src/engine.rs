@@ -22,7 +22,7 @@ use crate::plan::{Plan, topological_order, validate_plan};
 use crate::workforce::employees_from_config;
 
 /// Maximum agent output lines stored per task attempt.
-pub const MAX_STORED_OUTPUT_LINES: usize = 200;
+const MAX_STORED_OUTPUT_LINES: usize = 200;
 /// Maximum characters of an agent claim kept in the task record.
 const MAX_CLAIM_CHARS: usize = 1000;
 
@@ -40,18 +40,6 @@ pub enum RunOutcome {
         /// Task that needs the decision.
         task_id: TaskId,
     },
-}
-
-impl RunOutcome {
-    /// Text form used in CLI output.
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            Self::Completed => "completed",
-            Self::Failed => "failed",
-            Self::Cancelled => "cancelled",
-            Self::WaitingForApproval { .. } => "waiting_for_approval",
-        }
-    }
 }
 
 /// The run record and the outcome of one engine call.
@@ -94,19 +82,9 @@ impl Harness {
         }
     }
 
-    /// Configuration in use.
-    pub fn config(&self) -> &Config {
-        &self.config
-    }
-
     /// Storage in use.
     pub fn db(&self) -> &Database {
         &self.db
-    }
-
-    /// Project directory used to resolve the workspace path.
-    pub fn project_dir(&self) -> &Path {
-        &self.project_dir
     }
 
     /// Build the workforce and require at least one enabled employee.

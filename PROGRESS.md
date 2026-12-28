@@ -11,7 +11,7 @@ Newest entries are at the top.
 
 ### 2026-12-27 — Quality skill applied
 
-- Followed `.freebuff/skills/quality/SKILL.md`: read the real code paths, removed
+- read the real code paths, removed
   unused public API (`RunOutcome::as_str`, `Harness::config`,
   `Harness::project_dir`, `CommandAgent::program`), made
   `MAX_STORED_OUTPUT_LINES` and `FAKE_PLAN_JSON` private, and removed the

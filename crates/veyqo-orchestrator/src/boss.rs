@@ -20,17 +20,9 @@ pub struct BossPlanner {
 impl BossPlanner {
     /// Build a planner from config. No network call is made until `plan`.
     pub fn from_config(config: &Config) -> Result<Self, HarnessError> {
+        // Config validation requires boss.model when boss.provider is set.
         let provider = match &config.boss.provider {
-            Some(provider) => {
-                let model = config.boss.model.as_deref().ok_or_else(|| {
-                    HarnessError::Config("boss.model is required when boss.provider is set".into())
-                })?;
-                Some(provider_for(
-                    provider,
-                    model,
-                    config.boss.base_url.as_deref(),
-                )?)
-            }
+            Some(provider) => Some(provider_for(provider, config.boss.base_url.as_deref())?),
             None => None,
         };
         Ok(Self {
